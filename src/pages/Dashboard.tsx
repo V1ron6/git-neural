@@ -1,33 +1,125 @@
-import { useState, useCallback } from "react";
-import { trpc } from "@/providers/trpc";
-import { BrainScene, type BranchData } from "@/components/brain/BrainScene";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { BrainScene, type BranchData, type ViewApi } from "@/components/brain/BrainScene";
 import { TopBar } from "@/components/dashboard/TopBar";
 import { Sidebar } from "@/components/dashboard/Sidebar";
 import { CommitStream, type CommitData } from "@/components/dashboard/CommitStream";
 import { BottomBar } from "@/components/dashboard/BottomBar";
+import { ScanOverlay } from "@/components/dashboard/ScanOverlay";
+import { LeftInstruments, RightInstruments } from "@/components/dashboard/Instruments";
+import { ViewControls } from "@/components/dashboard/ViewControls";
+import { LanguageLegend } from "@/components/dashboard/LanguageLegend";
 import { SettingsPanel } from "@/components/dashboard/SettingsPanel";
+import { LiveToasts, type Toast } from "@/components/dashboard/LiveToasts";
+import { GithubError, tokenStore } from "@/lib/github";
+import { useBrainData } from "@/hooks/useBrainData";
+import { useLiveCommits } from "@/hooks/useLiveCommits";
+
+const NO_BRANCHES: BranchData[] = [];
 
 export default function Dashboard() {
+  const [token, setToken] = useState<string | null>(() => tokenStore.get());
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [autoRotate, setAutoRotate] = useState(true);
+  const viewRef = useRef<ViewApi | null>(null);
+  const toggleAutoRotate = useCallback(() => setAutoRotate((v) => !v), []);
 
-  // Fetch brain data from neural router
-  const { data: brainData, isLoading: brainLoading } =
-    trpc.neural.getBrainData.useQuery(undefined, {
-      staleTime: 1000 * 60, // 1 minute
+  // Persisted UI preferences
+  const readPref = (k: string, d: string) => {
+    try {
+      return localStorage.getItem(k) ?? d;
+    } catch {
+      return d;
+    }
+  };
+  const savePref = (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const [quality, setQuality] = useState<"high" | "low">(() => (readPref("git-neural:quality", "high") === "low" ? "low" : "high"));
+  const [live, setLive] = useState(() => readPref("git-neural:live", "1") === "1");
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const pushToast = useCallback((t: Omit<Toast, "id">) => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev.slice(-2), { ...t, id }]);
+    window.setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), 6000);
+  }, []);
+  const toggleQuality = useCallback(() => {
+    setQuality((q) => {
+      const next = q === "high" ? "low" : "high";
+      savePref("git-neural:quality", next);
+      return next;
     });
+  }, []);
+  // Auto fallback when the scene can't hold ~30fps (session only; the manual toggle is what persists)
+  const handleLowFps = useCallback(() => {
+    setQuality("low");
+    pushToast({ title: "Performance mode on", sub: "Low frame rate detected. Toggle HQ in the top bar to undo.", color: "#F59E0B" });
+  }, [pushToast]);
 
-  // Get selected branch data
-  const selectedBranch = brainData?.branches?.find(
-    (b) => b.id === selectedBranchId
-  ) || null;
+  // Everything is loaded straight from GitHub in the browser
+  const { data, isLoading, isFetching, error, progress, refresh } = useBrainData(token);
+  const branches = data?.branches ?? NO_BRANCHES;
 
-  // Fetch commits for selected branch
-  const { data: commitsData, isLoading: commitsLoading } =
-    trpc.github.getCommits.useQuery(
-      { repoId: selectedBranchId || 0, page: 1, limit: 50 },
-      { enabled: !!selectedBranchId }
-    );
+  const pollMs = Number(new URLSearchParams(window.location.search).get("pollMs")) || 60_000;
+
+  // A rejected token is dropped so the user is asked to reconnect
+  useEffect(() => {
+    if (error instanceof GithubError && error.status === 401) {
+      tokenStore.clear();
+      setToken(null);
+    }
+  }, [error]);
+
+  // Repos the user has hidden from the brain (remembered per browser)
+  const [hiddenIds, setHiddenIds] = useState<Set<number>>(() => {
+    try {
+      return new Set<number>(JSON.parse(localStorage.getItem("git-neural:hidden") || "[]"));
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("git-neural:hidden", JSON.stringify([...hiddenIds]));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [hiddenIds]);
+
+  const shown = useMemo(() => branches.filter((b) => !hiddenIds.has(b.id)), [branches, hiddenIds]);
+
+  useLiveCommits({
+    token,
+    data,
+    repos: shown,
+    enabled: live && !isFetching,
+    intervalMs: pollMs,
+    onNew: (repo, fresh) =>
+      pushToast({
+        title: `${repo.name} · ${fresh.length > 1 ? `${fresh.length} new commits` : "new commit"}`,
+        sub: fresh[0].message.split("\n")[0].slice(0, 70) || fresh[0].sha.slice(0, 7),
+        color: repo.color,
+      }),
+  });
+  const selectedBranch = branches.find((b) => b.id === selectedBranchId) || null;
+
+  const toggleVisible = useCallback((id: number) => {
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setSelectedBranchId((sel) => (sel === id ? null : sel));
+  }, []);
+  const setHidden = useCallback((ids: number[]) => {
+    setHiddenIds(new Set(ids));
+    setSelectedBranchId((sel) => (sel !== null && ids.includes(sel) ? null : sel));
+  }, []);
 
   const handleSelectBranch = useCallback((id: number) => {
     setSelectedBranchId((prev) => (prev === id ? null : id));
@@ -37,19 +129,36 @@ export default function Dashboard() {
     // Can be used for tooltip or additional highlighting
   }, []);
 
-  const branches: BranchData[] = brainData?.branches || [];
-  const commits: CommitData[] =
-    commitsData?.map((c) => ({
-      id: c.id,
-      sha: c.sha,
-      message: c.message,
-      authorName: c.authorName,
-      authorEmail: c.authorEmail,
-      authorAvatar: c.authorAvatar,
-      committedAt: c.committedAt,
-      additions: c.additions,
-      deletions: c.deletions,
-    })) || [];
+  const handleConnected = useCallback((t: string) => {
+    setToken(t);
+    setIsSettingsOpen(false);
+  }, []);
+
+  const handleDisconnect = useCallback(() => {
+    tokenStore.clear();
+    setToken(null);
+    setSelectedBranchId(null);
+  }, []);
+
+  // Commit stream for the selected repo (newest 60, already in memory)
+  const commits: CommitData[] = useMemo(
+    () =>
+      (selectedBranchId !== null ? data?.recent[selectedBranchId] : undefined)?.map((c, i) => ({
+        id: i,
+        sha: c.sha,
+        message: c.message,
+        authorName: c.authorName,
+        authorEmail: c.authorEmail,
+        authorAvatar: c.authorAvatar,
+        committedAt: new Date(c.committedAt),
+        additions: 0,
+        deletions: 0,
+      })) ?? [],
+    [data, selectedBranchId],
+  );
+
+  const totalCommits = useMemo(() => branches.reduce((n, b) => n + b.commitCount, 0), [branches]);
+  const brainLoading = !!token && isLoading;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#030303]">
@@ -59,7 +168,9 @@ export default function Dashboard() {
           <div className="flex flex-col items-center gap-4">
             <div className="spinner-arc" />
             <p className="text-xs text-[#9CA3AF] font-mono-data animate-pulse">
-              Initializing Neural Uplink...
+              {progress.total > 0
+                ? `Growing neurons ${progress.done}/${progress.total} repos...`
+                : "Initializing Neural Uplink..."}
             </p>
           </div>
         </div>
@@ -70,60 +181,98 @@ export default function Dashboard() {
               <div className="h-4 w-4 rounded-full bg-[#00F0FF]/30" />
             </div>
             <h2 className="font-heading text-xl font-bold text-[#F4F4F5]">
-              No Neural Data Found
+              {token ? (error ? "Could not load GitHub data" : "No Repositories Found") : "No Neural Data Yet"}
             </h2>
             <p className="text-sm text-[#9CA3AF]">
-              Connect your GitHub account and sync your repositories to see your
-              code activity visualized as a neural network.
+              {token
+                ? error instanceof Error
+                  ? error.message
+                  : "No non-fork, non-archived repositories were found for this token."
+                : "Connect a GitHub Personal Access Token. It stays in this browser and your repositories and commits are fetched directly from GitHub."}
             </p>
             <button
-              onClick={() => setIsSettingsOpen(true)}
+              onClick={() => (token ? refresh() : setIsSettingsOpen(true))}
               className="mt-2 flex items-center gap-2 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/20 px-5 py-2.5 text-sm font-medium text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-all"
             >
-              Open Settings
+              {token ? "Retry" : "Connect GitHub"}
             </button>
           </div>
         </div>
       ) : (
-        <BrainScene branches={branches} onBranchHover={handleBranchHover} />
+        <BrainScene
+          branches={shown}
+          autoRotate={autoRotate}
+          viewRef={viewRef}
+          quality={quality}
+          onLowFps={handleLowFps}
+          selectedBranch={selectedBranchId}
+          onBranchHover={handleBranchHover}
+          onBranchSelect={handleSelectBranch}
+        />
       )}
 
       {/* HUD Overlay */}
       <div className="absolute inset-0 pointer-events-none">
         {/* Top Bar */}
         <div className="pointer-events-auto">
-          <TopBar onSettingsClick={() => setIsSettingsOpen(true)} />
+          <TopBar
+            user={data?.user ?? null}
+            onSettingsClick={() => setIsSettingsOpen(true)}
+            onDisconnect={handleDisconnect}
+          />
         </div>
 
         {/* Left Sidebar */}
         {branches.length > 0 && (
-          <div className="absolute left-4 top-20 bottom-16 pointer-events-auto">
-            <Sidebar
-              branches={branches}
-              selectedBranch={selectedBranchId}
-              onSelectBranch={handleSelectBranch}
-            />
+          <div className="absolute left-4 top-20 bottom-16 flex flex-col gap-3 pointer-events-auto">
+            <div className="min-h-0 flex-1">
+              <Sidebar
+                branches={branches}
+                selectedBranch={selectedBranchId}
+                onSelectBranch={handleSelectBranch}
+                hiddenIds={hiddenIds}
+                onToggleVisible={toggleVisible}
+                onSetHidden={setHidden}
+              />
+            </div>
+            <LeftInstruments branches={shown} />
           </div>
         )}
 
         {/* Right Commit Stream */}
         {branches.length > 0 && (
-          <div className="absolute right-4 top-20 bottom-16 pointer-events-auto">
-            <CommitStream
-              branch={selectedBranch}
-              commits={commits}
-              isLoading={commitsLoading}
-            />
+          <div className="absolute right-4 top-20 bottom-16 flex flex-col gap-3 pointer-events-auto">
+            <div className="min-h-0 flex-1">
+              <CommitStream branch={selectedBranch} commits={commits} isLoading={false} />
+            </div>
+            <RightInstruments branches={shown} selected={selectedBranchId} />
+          </div>
+        )}
+
+        {/* Language legend */}
+        {branches.length > 0 && (
+          <div className="absolute left-1/2 bottom-16 -translate-x-1/2 pointer-events-auto">
+            <LanguageLegend branches={shown} />
+          </div>
+        )}
+
+        {/* View controls: rotate / zoom / reset */}
+        {branches.length > 0 && (
+          <div className="absolute left-1/2 top-24 -translate-x-1/2 pointer-events-auto">
+            <ViewControls view={viewRef} autoRotate={autoRotate} onToggleAutoRotate={toggleAutoRotate} quality={quality} onToggleQuality={toggleQuality} />
+          </div>
+        )}
+
+        {branches.length > 0 && shown.length === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <p className="font-mono-data text-xs text-[#9CA3AF]">All repos hidden — use the eye icons or "All" in the sidebar</p>
           </div>
         )}
 
         {/* Bottom Bar */}
         {branches.length > 0 && (
           <div className="absolute left-4 right-4 bottom-4 pointer-events-auto">
-            <BottomBar
-              totalRepos={brainData?.totalRepos || 0}
-              totalCommits={brainData?.totalCommits || 0}
-            />
+            <BottomBar totalRepos={branches.length} totalCommits={totalCommits} />
           </div>
         )}
       </div>
@@ -134,9 +283,27 @@ export default function Dashboard() {
           <SettingsPanel
             isOpen={isSettingsOpen}
             onClose={() => setIsSettingsOpen(false)}
+            user={data?.user ?? null}
+            repoCount={branches.length}
+            commitCount={totalCommits}
+            isRefreshing={isFetching}
+            onConnected={handleConnected}
+            onDisconnect={handleDisconnect}
+            onRefresh={refresh}
+            live={live}
+            onLiveChange={(v) => {
+              setLive(v);
+              savePref("git-neural:live", v ? "1" : "0");
+            }}
           />
         </div>
       )}
+
+      {branches.length > 0 && (
+        <ScanOverlay repos={shown.length} commits={shown.reduce((n, b) => n + b.commitCount, 0)} />
+      )}
+
+      <LiveToasts toasts={toasts} />
 
       {/* CRT Scanline Overlay */}
       <div className="crt-overlay" />

@@ -1,212 +1,128 @@
-import { useRef, useState, useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Stars } from "@react-three/drei";
 import * as THREE from "three";
 import { NeuralBranch, type BranchData } from "./NeuralBranch";
+import { BrainMesh } from "./BrainMesh";
+import { Ambient } from "./Ambient";
+import { Core } from "./Core";
+import { heart, tickHeart } from "./pulse";
+import { cortexPoint } from "./brainModel";
 
-type BrainProps = {
-  branches: BranchData[];
-  highlightedBranch: number | null;
-  onBranchHover: (id: number | null) => void;
+/** Imperative camera controls exposed to the HUD (rotate / zoom / reset). */
+export type ViewApi = {
+  rotate: (dAzimuth: number, dPolar: number) => void;
+  zoom: (factor: number) => void;
+  reset: () => void;
 };
 
-function CentralCore({ branchCount }: { branchCount: number }) {
-  const coreRef = useRef<THREE.Mesh>(null);
-  const glowRef = useRef<THREE.Mesh>(null);
+type BrainProps = {
+  quality?: "high" | "low";
+  autoRotate?: boolean;
+  viewRef?: React.MutableRefObject<ViewApi | null>;
+  branches: BranchData[];
+  highlightedBranch: number | null;
+  selectedBranch: number | null;
+  onBranchHover: (id: number | null) => void;
+  onBranchSelect?: (id: number) => void;
+};
 
-  useFrame((_, delta) => {
-    if (!coreRef.current || !glowRef.current) return;
-
-    // Slow rotation
-    coreRef.current.rotation.y += delta * 0.1;
-    coreRef.current.rotation.x += delta * 0.05;
-
-    // Pulsing glow
-    const pulse = Math.sin(Date.now() * 0.001) * 0.3 + 0.7;
-    const mat = glowRef.current.material as THREE.MeshStandardMaterial;
-    mat.emissiveIntensity = pulse * (1 + branchCount * 0.02);
-  });
-
-  return (
-    <group>
-      {/* Inner core */}
-      <mesh ref={coreRef}>
-        <icosahedronGeometry args={[0.8, 2]} />
-        <meshStandardMaterial
-          color="#1a1a2e"
-          emissive="#8B5CF6"
-          emissiveIntensity={0.5}
-          wireframe
-          transparent
-          opacity={0.3}
-        />
-      </mesh>
-
-      {/* Outer glow */}
-      <mesh ref={glowRef}>
-        <sphereGeometry args={[1, 32, 32]} />
-        <meshStandardMaterial
-          color="#8B5CF6"
-          emissive="#8B5CF6"
-          emissiveIntensity={0.7}
-          toneMapped={false}
-          transparent
-          opacity={0.15}
-        />
-      </mesh>
-
-      {/* Energy rings */}
-      <mesh rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[1.5, 0.01, 16, 100]} />
-        <meshStandardMaterial
-          color="#00F0FF"
-          emissive="#00F0FF"
-          emissiveIntensity={1}
-          toneMapped={false}
-          transparent
-          opacity={0.3}
-        />
-      </mesh>
-
-      <mesh rotation={[0, Math.PI / 3, 0]}>
-        <torusGeometry args={[2, 0.008, 16, 100]} />
-        <meshStandardMaterial
-          color="#EC4899"
-          emissive="#EC4899"
-          emissiveIntensity={0.8}
-          toneMapped={false}
-          transparent
-          opacity={0.2}
-        />
-      </mesh>
-    </group>
-  );
-}
-
-function FloatingParticles({ count = 200 }: { count?: number }) {
-  const particlesRef = useRef<THREE.Points>(null);
-
-  const { positions, colors } = useMemo(() => {
-    const pos = new Float32Array(count * 3);
-    const col = new Float32Array(count * 3);
-    const colorPalette = [
-      new THREE.Color("#00F0FF"),
-      new THREE.Color("#8B5CF6"),
-      new THREE.Color("#EC4899"),
-    ];
-
-    for (let i = 0; i < count; i++) {
-      const i3 = i * 3;
-      pos[i3] = (Math.random() - 0.5) * 20;
-      pos[i3 + 1] = (Math.random() - 0.5) * 20;
-      pos[i3 + 2] = (Math.random() - 0.5) * 20;
-
-      const c = colorPalette[Math.floor(Math.random() * colorPalette.length)];
-      col[i3] = c.r;
-      col[i3 + 1] = c.g;
-      col[i3 + 2] = c.b;
-    }
-
-    return { positions: pos, colors: col };
-  }, [count]);
-
-  useFrame((_, delta) => {
-    if (!particlesRef.current) return;
-    particlesRef.current.rotation.y += delta * 0.02;
-  });
-
-  return (
-    <points ref={particlesRef}>
-      <bufferGeometry>
-        <bufferAttribute
-          attach="attributes-position"
-          args={[positions, 3]}
-        />
-        <bufferAttribute
-          attach="attributes-color"
-          args={[colors, 3]}
-        />
-      </bufferGeometry>
-      <pointsMaterial
-        size={0.03}
-        vertexColors
-        transparent
-        opacity={0.6}
-        blending={THREE.AdditiveBlending}
-        depthWrite={false}
-      />
-    </points>
-  );
-}
-
-export function Brain({ branches, highlightedBranch, onBranchHover }: BrainProps) {
+export function Brain({ quality = "high", autoRotate = true, viewRef, branches, highlightedBranch, selectedBranch, onBranchHover, onBranchSelect }: BrainProps) {
   const groupRef = useRef<THREE.Group>(null);
-  const [mousePos] = useState({ x: 0, y: 0 });
+  const controls = useRef<any>(null);
+  const { camera } = useThree();
 
-  useFrame((_, delta) => {
-    if (!groupRef.current) return;
+  useEffect(() => {
+    if (!viewRef) return;
+    const offset = () => camera.position.clone().sub(controls.current.target);
+    viewRef.current = {
+      rotate: (dAz, dPol) => {
+        if (!controls.current) return;
+        const sph = new THREE.Spherical().setFromVector3(offset());
+        sph.theta += dAz;
+        sph.phi = THREE.MathUtils.clamp(sph.phi + dPol, 0.05, Math.PI - 0.05);
+        camera.position.copy(controls.current.target).add(new THREE.Vector3().setFromSpherical(sph));
+        controls.current.update();
+      },
+      zoom: (f) => {
+        if (!controls.current) return;
+        const off = offset();
+        off.setLength(THREE.MathUtils.clamp(off.length() * f, 5, 26));
+        camera.position.copy(controls.current.target).add(off);
+        controls.current.update();
+      },
+      reset: () => {
+        if (!controls.current) return;
+        controls.current.target.set(0, 0, 0);
+        camera.position.set(7.5, 3.5, 9).setLength(13);
+        controls.current.update();
+      },
+    };
+    return () => {
+      viewRef.current = null;
+    };
+  }, [camera, viewRef]);
 
-    // Slow auto-rotation
-    groupRef.current.rotation.y += 0.001 * delta * 60;
+  // root of the hovered/selected repo -> neural cascade starts here
+  const activeId = highlightedBranch ?? selectedBranch;
+  const focusPoint = useMemo(() => {
+    const b = branches.find((x) => x.id === activeId);
+    if (!b) return null;
+    const d = new THREE.Vector3(b.startPos[0], b.startPos[1], b.startPos[2]).normalize();
+    return cortexPoint(d);
+  }, [branches, activeId]);
 
-    // Mouse parallax tilt
-    groupRef.current.rotation.x = THREE.MathUtils.lerp(
-      groupRef.current.rotation.x,
-      mousePos.y * 0.1,
-      0.1
-    );
-    groupRef.current.rotation.z = THREE.MathUtils.lerp(
-      groupRef.current.rotation.z,
-      -mousePos.x * 0.1,
-      0.1
-    );
+  useFrame((state, delta) => {
+    tickHeart(delta);
+    // cinematic fly-in on load
+    const t = Math.min(state.clock.elapsedTime / 3, 1);
+    if (t < 1) {
+      const ease = 1 - Math.pow(1 - t, 3);
+      state.camera.position.setLength(THREE.MathUtils.lerp(30, 13, ease));
+    }
+    const g = groupRef.current;
+    if (!g) return;
+    // gentle breathing + mouse parallax tilt
+    const breathe = 1 + Math.sin(state.clock.elapsedTime * 0.9) * 0.006 + heart.beat * 0.045;
+    g.scale.setScalar(breathe);
+    g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, -state.pointer.y * 0.12, 1 - Math.exp(-delta * 4));
+    g.rotation.z = THREE.MathUtils.lerp(g.rotation.z, state.pointer.x * 0.06, 1 - Math.exp(-delta * 4));
   });
+
+  const paused = highlightedBranch !== null || selectedBranch !== null;
 
   return (
     <>
-      {/* Fog matches background */}
-      <fog attach="fog" args={["#030303", 5, 25]} />
-
-      {/* Lighting */}
-      <ambientLight intensity={0.3} />
-      <pointLight position={[0, 0, 0]} color="#8B5CF6" intensity={1.5} />
-      <pointLight position={[5, 5, 5]} color="#00F0FF" intensity={1} />
-      <pointLight position={[-5, -3, -5]} color="#EC4899" intensity={0.5} />
+      <fog attach="fog" args={["#030303", 12, 34]} />
 
       <group ref={groupRef}>
-        <CentralCore branchCount={branches.length} />
-
+        <BrainMesh focusPoint={focusPoint} quality={quality} />
+        <Core />
         {branches.map((branch) => (
           <NeuralBranch
             key={branch.id}
             data={branch}
             isHighlighted={highlightedBranch === branch.id}
+            isSelected={selectedBranch === branch.id}
             onHover={onBranchHover}
+            onSelect={onBranchSelect}
           />
         ))}
       </group>
 
-      <FloatingParticles count={300} />
-
-      <Stars
-        radius={50}
-        depth={50}
-        count={2000}
-        factor={3}
-        saturation={0}
-        fade
-        speed={0.5}
-      />
+      <Ambient quality={quality} />
+      <Stars radius={60} depth={50} count={quality === "high" ? 1800 : 600} factor={3} saturation={0} fade speed={0.4} />
 
       <OrbitControls
+        ref={controls}
         enableDamping
-        dampingFactor={0.05}
-        rotateSpeed={0.5}
+        dampingFactor={0.06}
+        rotateSpeed={0.55}
         enablePan={false}
         minDistance={5}
-        maxDistance={20}
-        autoRotate
-        autoRotateSpeed={0.3}
+        maxDistance={26}
+        autoRotate={autoRotate && !paused}
+        autoRotateSpeed={0.35}
       />
     </>
   );

@@ -1,26 +1,15 @@
 import { useEffect } from "react";
 import { Link, useNavigate } from "react-router";
-import { useAuth } from "@/hooks/useAuth";
+import { tokenStore } from "@/lib/github";
 import { Brain, GitBranch, GitCommit, Sparkles, ArrowRight, Activity } from "lucide-react";
 
 export default function Home() {
-  const { user, isLoading } = useAuth();
   const navigate = useNavigate();
 
-  // Redirect to dashboard if already logged in
+  // Already connected -> straight to the dashboard
   useEffect(() => {
-    if (!isLoading && user) {
-      navigate("/dashboard");
-    }
-  }, [user, isLoading, navigate]);
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-[#030303] flex items-center justify-center">
-        <div className="spinner-arc" />
-      </div>
-    );
-  }
+    if (tokenStore.get()) navigate("/dashboard");
+  }, [navigate]);
 
   return (
     <div className="relative min-h-screen bg-[#030303] overflow-hidden">
@@ -55,13 +44,13 @@ export default function Home() {
 
         <div className="flex items-center gap-4">
           <Link
-            to="/login"
+            to="/dashboard"
             className="text-sm text-[#9CA3AF] hover:text-[#F4F4F5] transition-colors"
           >
-            Sign In
+            Connect GitHub
           </Link>
           <Link
-            to="/login"
+            to="/dashboard"
             className="flex items-center gap-2 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/20 px-4 py-2 text-sm font-medium text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-all"
           >
             Get Started
@@ -98,7 +87,7 @@ export default function Home() {
 
             <div className="flex items-center justify-center gap-4">
               <Link
-                to="/login"
+                to="/dashboard"
                 className="flex items-center gap-2 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/20 px-8 py-3.5 text-sm font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/20 transition-all"
               >
                 <Brain className="h-5 w-5" />

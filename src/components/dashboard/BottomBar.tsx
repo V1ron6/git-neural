@@ -30,7 +30,7 @@ export function BottomBar({
       <div className="h-3 w-px bg-white/10" />
 
       <div className="flex items-center gap-2">
-        <Activity className="h-3.5 w-3.5 text-[#10B981]" />
+        <Activity className="h-3.5 w-3.5 text-[#10B981] animate-pulse" style={{ animationDuration: "1.7s" }} />
         <span className="text-[11px] text-[#9CA3AF]">Network Health:</span>
         <span className="text-[11px] font-semibold text-[#10B981] font-heading">
           100%

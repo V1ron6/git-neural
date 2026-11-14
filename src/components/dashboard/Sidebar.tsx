@@ -1,16 +1,27 @@
 import { useState } from "react";
-import { GitBranch, Star, ChevronRight, Search } from "lucide-react";
+import { GitBranch, Star, ChevronRight, Search, Eye, EyeOff } from "lucide-react";
 import type { BranchData } from "@/components/brain/BrainScene";
 
 export function Sidebar({
   branches,
   selectedBranch,
   onSelectBranch,
+  hiddenIds,
+  onToggleVisible,
+  onSetHidden,
 }: {
   branches: BranchData[];
   selectedBranch: number | null;
   onSelectBranch: (id: number) => void;
+  hiddenIds: Set<number>;
+  onToggleVisible: (id: number) => void;
+  onSetHidden: (ids: number[]) => void;
 }) {
+  const shownCount = branches.length - branches.filter((b) => hiddenIds.has(b.id)).length;
+  const showTop = (n: number) => {
+    const keep = new Set([...branches].sort((a, b) => b.commitCount - a.commitCount).slice(0, n).map((b) => b.id));
+    onSetHidden(branches.filter((b) => !keep.has(b.id)).map((b) => b.id));
+  };
   const [searchQuery, setSearchQuery] = useState("");
 
   const filteredBranches = branches.filter((b) =>
@@ -27,8 +38,26 @@ export function Sidebar({
             Neural Branches
           </h2>
           <span className="ml-auto text-xs text-[#9CA3AF] bg-white/5 px-2 py-0.5 rounded-full">
-            {branches.length}
+            {shownCount}/{branches.length}
           </span>
+        </div>
+
+        {/* Visibility presets */}
+        <div className="mb-2 flex gap-1.5">
+          {[
+            { label: "All", run: () => onSetHidden([]) },
+            { label: "None", run: () => onSetHidden(branches.map((b) => b.id)) },
+            { label: "Top 5", run: () => showTop(5) },
+            { label: "Top 10", run: () => showTop(10) },
+          ].map((a) => (
+            <button
+              key={a.label}
+              onClick={a.run}
+              className="flex-1 rounded-md border border-white/5 bg-white/5 py-1 text-[10px] font-mono-data uppercase tracking-wider text-[#9CA3AF] transition-all hover:border-[#00F0FF]/30 hover:text-[#00F0FF]"
+            >
+              {a.label}
+            </button>
+          ))}
         </div>
 
         {/* Search */}
@@ -54,10 +83,15 @@ export function Sidebar({
         ) : (
           <div className="space-y-1">
             {filteredBranches.map((branch) => (
-              <button
+              <div
                 key={branch.id}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && onSelectBranch(branch.id)}
                 onClick={() => onSelectBranch(branch.id)}
-                className={`w-full flex items-start gap-3 rounded-lg p-3 text-left transition-all ${
+                className={`w-full cursor-pointer flex items-start gap-3 rounded-lg p-3 text-left transition-all ${
+                  hiddenIds.has(branch.id) ? "opacity-40" : ""
+                } ${
                   selectedBranch === branch.id
                     ? "bg-[#00F0FF]/10 border border-[#00F0FF]/20"
                     : "bg-transparent border border-transparent hover:bg-white/5 hover:border-white/5"
@@ -103,6 +137,17 @@ export function Sidebar({
                   </div>
                 </div>
 
+                <button
+                  title={hiddenIds.has(branch.id) ? "Show in brain" : "Hide from brain"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleVisible(branch.id);
+                  }}
+                  className="mt-0.5 shrink-0 rounded p-1 text-[#9CA3AF] transition-all hover:bg-white/10 hover:text-[#00F0FF]"
+                >
+                  {hiddenIds.has(branch.id) ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+
                 <ChevronRight
                   className={`h-4 w-4 shrink-0 mt-1 transition-all ${
                     selectedBranch === branch.id
@@ -110,7 +155,7 @@ export function Sidebar({
                       : "text-[#9CA3AF]/30"
                   }`}
                 />
-              </button>
+              </div>
             ))}
           </div>
         )}
