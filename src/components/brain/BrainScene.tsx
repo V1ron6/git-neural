@@ -49,7 +49,7 @@ export function BrainScene({
   viewRef?: React.MutableRefObject<ViewApi | null>;
   branches: BranchData[];
   selectedBranch?: number | null;
-  onBranchHover: (id: number | null) => void;
+  onBranchHover?: (id: number | null) => void;
   onBranchSelect?: (id: number) => void;
 }) {
   const bloomRef = useRef<{ intensity: number } | null>(null);
@@ -58,7 +58,7 @@ export function BrainScene({
   const handleBranchHover = useCallback(
     (id: number | null) => {
       setHighlightedBranch(id);
-      onBranchHover(id);
+      onBranchHover?.(id);
     },
     [onBranchHover]
   );
@@ -75,7 +75,7 @@ export function BrainScene({
         <Canvas
           dpr={quality === "high" ? [1, 2] : 1}
           camera={{ position: [7.5, 3.5, 9], fov: 45 }}
-          gl={{ antialias: false, alpha: false, powerPreference: "high-performance" }}
+          gl={{ antialias: false, alpha: false, powerPreference: "high-performance", preserveDrawingBuffer: true }}
           onCreated={({ gl }) => {
             gl.setClearColor("#030303");
             gl.toneMapping = THREE.ACESFilmicToneMapping;

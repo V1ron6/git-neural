@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, ArrowRight, ArrowUp, ArrowDown, ZoomIn, ZoomOut, Play, Pause, Crosshair, Gauge } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUp, ArrowDown, ZoomIn, ZoomOut, Play, Pause, Crosshair, Gauge, Camera } from "lucide-react";
 import type { ViewApi } from "@/components/brain/BrainScene";
 
 const STEP = 0.03;
@@ -15,6 +15,7 @@ function Hold({ onTick, title, children }: { onTick: () => void; title: string; 
   return (
     <button
       title={title}
+      aria-label={title}
       onPointerDown={() => {
         onTick();
         stop();
@@ -28,6 +29,8 @@ function Hold({ onTick, title, children }: { onTick: () => void; title: string; 
     </button>
   );
 }
+
+const Sep = () => <span className="mx-1 h-4 w-px bg-white/10" />;
 
 export function ViewControls({
   view,
@@ -45,8 +48,10 @@ export function ViewControls({
   // Keyboard: arrows rotate, +/- zoom, space toggles auto-rotate, R resets
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Only act when nothing interactive has focus, so Space/arrows keep working on buttons, inputs and scrollers
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+      if (el && el !== document.body && el.tagName !== "CANVAS") return;
       const v = view.current;
       if (!v) return;
       const k = e.key;
@@ -65,10 +70,24 @@ export function ViewControls({
     return () => window.removeEventListener("keydown", onKey);
   }, [view, onToggleAutoRotate]);
 
-  const Sep = () => <span className="mx-1 h-4 w-px bg-white/10" />;
+  const screenshot = () => {
+    const canvas = document.querySelector("canvas");
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `gitneuro-${new Date().toISOString().slice(0, 10)}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }, "image/png");
+  };
+
   return (
-    <div className="glass-panel flex items-center px-2 py-1" title="Drag the brain to rotate · scroll to zoom">
+    <div className="glass-panel flex max-w-[calc(100vw-1rem)] items-center overflow-x-auto px-2 py-1" title="Drag the brain to rotate · scroll to zoom">
       <button
+        aria-label={autoRotate ? "Pause auto-rotate" : "Start auto-rotate"}
         title={autoRotate ? "Pause auto-rotate (Space)" : "Auto-rotate (Space)"}
         onClick={onToggleAutoRotate}
         className={`rounded-md p-1.5 transition-all hover:bg-white/10 ${autoRotate ? "text-[#00F0FF]" : "text-[#9CA3AF]"}`}
@@ -86,10 +105,19 @@ export function ViewControls({
       <Sep />
       <button
         title="Reset view (R)"
+        aria-label="Reset view"
         onClick={() => view.current?.reset()}
         className="rounded-md p-1.5 text-[#9CA3AF] transition-all hover:bg-white/10 hover:text-[#00F0FF]"
       >
         <Crosshair className="h-4 w-4" />
+      </button>
+      <button
+        title="Save screenshot of the brain (PNG)"
+        aria-label="Save screenshot"
+        onClick={screenshot}
+        className="rounded-md p-1.5 text-[#9CA3AF] transition-all hover:bg-white/10 hover:text-[#00F0FF]"
+      >
+        <Camera className="h-4 w-4" />
       </button>
       <Sep />
       <button

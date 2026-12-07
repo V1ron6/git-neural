@@ -1,6 +1,6 @@
 // Browser-side GitHub client. The PAT never leaves this browser except in requests to api.github.com.
 const TOKEN_KEY = "git-neural:pat";
-const CACHE_KEY = "git-neural:cache:v1";
+const CACHE_KEY = "git-neural:cache:v2";
 const API = "https://api.github.com";
 
 export const tokenStore = {
@@ -35,6 +35,7 @@ export type GhRepo = {
   forks_count: number;
   fork: boolean;
   archived: boolean;
+  private?: boolean;
   pushed_at: string | null;
 };
 type GhCommit = {
@@ -51,7 +52,47 @@ export type CommitLite = {
   authorEmail: string;
   authorAvatar: string | null;
   committedAt: number; // ms
+  /** Line stats; only known once fetched (or for demo data). */
+  additions?: number;
+  deletions?: number;
 };
+
+// ── Filters ────────────────────────────────────────────────────────────────────────────
+export type RangeKey = "all" | "365" | "90" | "30";
+export type RepoFilters = { range: RangeKey; forks: boolean; archived: boolean; priv: boolean };
+export const DEFAULT_FILTERS: RepoFilters = { range: "all", forks: false, archived: false, priv: true };
+
+export const filtersKey = (f: RepoFilters) => `${f.range}:${+f.forks}${+f.archived}${+f.priv}`;
+
+/** ISO timestamp for the start of a range, or undefined for "all time". */
+export function sinceFor(range: RangeKey, now = Date.now()): string | undefined {
+  if (range === "all") return undefined;
+  return new Date(now - Number(range) * 86_400_000).toISOString();
+}
+
+export function filterRepos(repos: GhRepo[], f: RepoFilters): GhRepo[] {
+  return repos.filter((r) => (f.forks || !r.fork) && (f.archived || !r.archived) && (f.priv || !r.private));
+}
+
+// ── Rate limit (observed from response headers) ───────────────────────────────────────
+export type RateInfo = { remaining: number; limit: number; reset: number } | null;
+let rate: RateInfo = null;
+const rateListeners = new Set<() => void>();
+export const rateLimitStore = {
+  get: () => rate,
+  subscribe(fn: () => void) {
+    rateListeners.add(fn);
+    return () => void rateListeners.delete(fn);
+  },
+};
+function noteRate(res: Response) {
+  const remaining = res.headers.get("x-ratelimit-remaining");
+  const limit = res.headers.get("x-ratelimit-limit");
+  const reset = res.headers.get("x-ratelimit-reset");
+  if (remaining === null || limit === null) return;
+  rate = { remaining: Number(remaining), limit: Number(limit), reset: Number(reset) * 1000 };
+  rateListeners.forEach((fn) => fn());
+}
 
 export class GithubError extends Error {
   status: number;
@@ -70,6 +111,7 @@ async function gh<T>(path: string, token: string, signal?: AbortSignal): Promise
       "X-GitHub-Api-Version": "2022-11-28",
     },
   });
+  noteRate(res);
   if (res.ok) return res.json() as Promise<T>;
   if (res.status === 401) throw new GithubError("Invalid or expired token", 401);
   if ((res.status === 403 || res.status === 429) && res.headers.get("x-ratelimit-remaining") === "0") {
@@ -120,6 +162,7 @@ export async function pollRepoCommits(token: string, fullName: string, signal?: 
   const prev = etags.get(fullName);
   if (prev) headers["If-None-Match"] = prev;
   const res = await fetch(`${API}/repos/${fullName}/commits?per_page=5`, { headers, signal });
+  noteRate(res);
   if (res.status === 304) return null;
   if (res.status === 409) return [];
   if (!res.ok) throw new GithubError(`GitHub error ${res.status}`, res.status);
@@ -128,10 +171,28 @@ export async function pollRepoCommits(token: string, fullName: string, signal?: 
   return ((await res.json()) as GhCommit[]).map(toLite);
 }
 
-async function listCommits(token: string, fullName: string, limit: number, signal?: AbortSignal): Promise<CommitLite[]> {
+/** Real line stats for one commit (one request; fetched lazily for visible rows only). */
+export async function getCommitStats(
+  token: string,
+  fullName: string,
+  sha: string,
+  signal?: AbortSignal,
+): Promise<{ additions: number; deletions: number }> {
+  const c = await gh<{ stats?: { additions: number; deletions: number } }>(`/repos/${fullName}/commits/${sha}`, token, signal);
+  return { additions: c.stats?.additions ?? 0, deletions: c.stats?.deletions ?? 0 };
+}
+
+async function listCommits(
+  token: string,
+  fullName: string,
+  limit: number,
+  since: string | undefined,
+  signal?: AbortSignal,
+): Promise<CommitLite[]> {
   const out: CommitLite[] = [];
+  const sinceQs = since ? `&since=${encodeURIComponent(since)}` : "";
   for (let page = 1; out.length < limit; page++) {
-    const batch = await gh<GhCommit[]>(`/repos/${fullName}/commits?per_page=100&page=${page}`, token, signal);
+    const batch = await gh<GhCommit[]>(`/repos/${fullName}/commits?per_page=100&page=${page}${sinceQs}`, token, signal);
     for (const c of batch) out.push(toLite(c));
     if (batch.length < 100) break;
   }
@@ -139,7 +200,7 @@ async function listCommits(token: string, fullName: string, limit: number, signa
 }
 
 // ── Cache: skip refetching a repo's commits when its pushed_at is unchanged ───────────────
-type CacheEntry = { pushedAt: string | null; commits: CommitLite[] };
+type CacheEntry = { pushedAt: string | null; range: RangeKey; day: number; commits: CommitLite[] };
 type Cache = Record<string, CacheEntry>;
 
 function readCache(): Cache {
@@ -169,11 +230,14 @@ export async function loadRepoData(opts: {
   commitLimit?: number;
   concurrency?: number;
   force?: boolean;
+  filters?: RepoFilters;
   signal?: AbortSignal;
   onProgress?: (done: number, total: number) => void;
 }): Promise<LoadedRepo[]> {
-  const { token, maxRepos = 40, commitLimit = 500, concurrency = 4, force = false, signal, onProgress } = opts;
-  const repos = (await listRepos(token, signal)).filter((r) => !r.fork && !r.archived).slice(0, maxRepos);
+  const { token, maxRepos = 40, commitLimit = 500, concurrency = 4, force = false, filters = DEFAULT_FILTERS, signal, onProgress } = opts;
+  const repos = filterRepos(await listRepos(token, signal), filters).slice(0, maxRepos);
+  const day = Math.floor(Date.now() / 86_400_000);
+  const since = sinceFor(filters.range);
   const cache = force ? {} : readCache();
   const next: Cache = {};
   const results: LoadedRepo[] = new Array(repos.length);
@@ -187,9 +251,10 @@ export async function loadRepoData(opts: {
       const repo = repos[i];
       const hit = cache[repo.full_name];
       let commits: CommitLite[];
-      if (hit && hit.pushedAt === repo.pushed_at) commits = hit.commits;
-      else commits = await listCommits(token, repo.full_name, commitLimit, signal);
-      next[repo.full_name] = { pushedAt: repo.pushed_at, commits };
+      // A ranged cache entry is only valid for the day it was built (the window slides daily)
+      if (hit && hit.pushedAt === repo.pushed_at && hit.range === filters.range && (filters.range === "all" || hit.day === day)) commits = hit.commits;
+      else commits = await listCommits(token, repo.full_name, commitLimit, since, signal);
+      next[repo.full_name] = { pushedAt: repo.pushed_at, range: filters.range, day, commits };
       results[i] = { repo, commits };
       onProgress?.(++done, repos.length);
     }

@@ -23,6 +23,18 @@ npm run check      # type-check
    - **Classic:** `repo` scope for private repos, `public_repo` for public only.
 3. Your repos load and the brain grows.
 
+## Features
+
+- **Demo mode:** press *Try the demo* on the start screen to explore sample data without a token.
+- **Collapsible panels:** the left (repos) and right (commit stream) panels collapse via the edge tabs; on phones only one opens at a time. State is remembered.
+- **Repo detail:** selecting a repo shows stars, forks, a 12-week activity chart and recent authors, plus a link to GitHub.
+- **Commit search:** filter the stream by message, author or sha.
+- **Real line stats:** `+/-` counts are fetched lazily for the commits you scroll into view (one request each, cached).
+- **Filters (Settings):** history range (all time / 12 months / 90 / 30 days), and whether to include private repos, forks and archived repos.
+- **API quota:** remaining GitHub rate limit is shown in the bottom bar and settings.
+- **Screenshot:** the camera button saves the brain as a PNG.
+- **Scanline overlay** can be switched off in Settings.
+
 ## What you see
 
 | Element | Meaning |

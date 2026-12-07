@@ -29,7 +29,7 @@ export function cortexPoint(dir: THREE.Vector3, out = new THREE.Vector3()) {
   // Base lobed ellipsoid
   let sx = 1.55;
   const sy = dy < 0 ? 1.15 : 1.75;
-  let sz = dz > 0 ? 2.75 : 2.5;
+  const sz = dz > 0 ? 2.75 : 2.5;
   // temporal lobes bulge low on the sides
   sx += 0.28 * Math.exp(-(((dy + 0.35) / 0.32) ** 2) - (((dz - 0.1) / 0.6) ** 2));
   // occipital taper
@@ -40,9 +40,9 @@ export function cortexPoint(dir: THREE.Vector3, out = new THREE.Vector3()) {
   // Longitudinal fissure between hemispheres
   const fissure = Math.exp(-((dx / 0.075) ** 2)) * smooth(-0.35, 0.35, dy);
 
-  let px = dx * sx;
-  let py = dy * sy;
-  let pz = dz * sz;
+  const px = dx * sx;
+  const py = dy * sy;
+  const pz = dz * sz;
 
   // Gyri/sulci: |noise| gives smooth crowns and sharp grooves. Mirrored in x for symmetry.
   const ax = Math.abs(px);

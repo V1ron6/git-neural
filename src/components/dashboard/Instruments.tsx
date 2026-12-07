@@ -73,7 +73,8 @@ function EcgScope() {
       samples.forEach((s, i) => {
         const x = (i / (samples.length - 1)) * W;
         const y = H * 0.72 - s * H * 0.6;
-        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        if (i) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
       });
       ctx.stroke();
       ctx.shadowBlur = 0;

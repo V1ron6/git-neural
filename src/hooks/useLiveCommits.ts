@@ -20,7 +20,9 @@ export function useLiveCommits(opts: {
   const { token, enabled, intervalMs } = opts;
   const qc = useQueryClient();
   const latest = useRef(opts);
-  latest.current = opts;
+  useEffect(() => {
+    latest.current = opts;
+  });
   const hasData = !!opts.data;
 
   useEffect(() => {
@@ -43,7 +45,7 @@ export function useLiveCommits(opts: {
             const newest = known[0]?.committedAt ?? 0;
             const fresh = got.filter((c) => !seen.has(c.sha) && c.committedAt > newest);
             if (fresh.length === 0) continue;
-            qc.setQueryData<BrainPayload>(["brain", token], (d) => (d ? applyNewCommits(d, repo.id, fresh) : d));
+            qc.setQueriesData<BrainPayload>({ queryKey: ["brain", token] }, (d) => (d ? applyNewCommits(d, repo.id, fresh) : d));
             pushFlare(repo.id, repo.startPos);
             latest.current.onNew(repo, fresh);
           } catch (e) {

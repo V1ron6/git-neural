@@ -1,9 +1,10 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { BrainScene, type BranchData, type ViewApi } from "@/components/brain/BrainScene";
 import { TopBar } from "@/components/dashboard/TopBar";
 import { Sidebar } from "@/components/dashboard/Sidebar";
-import { CommitStream, type CommitData } from "@/components/dashboard/CommitStream";
+import { CommitStream } from "@/components/dashboard/CommitStream";
+import type { CommitData } from "@/lib/commitUtils";
 import { BottomBar } from "@/components/dashboard/BottomBar";
 import { ScanOverlay } from "@/components/dashboard/ScanOverlay";
 import { LeftInstruments, RightInstruments } from "@/components/dashboard/Instruments";
@@ -11,9 +12,10 @@ import { ViewControls } from "@/components/dashboard/ViewControls";
 import { LanguageLegend } from "@/components/dashboard/LanguageLegend";
 import { SettingsPanel } from "@/components/dashboard/SettingsPanel";
 import { LiveToasts, type Toast } from "@/components/dashboard/LiveToasts";
-import { GithubError, tokenStore } from "@/lib/github";
+import { DEFAULT_FILTERS, GithubError, tokenStore, type RepoFilters } from "@/lib/github";
 import { useBrainData } from "@/hooks/useBrainData";
 import { useLiveCommits } from "@/hooks/useLiveCommits";
+import { isNarrowViewport, usePref } from "@/hooks/usePref";
 
 const NO_BRANCHES: BranchData[] = [];
 
@@ -26,26 +28,25 @@ export default function Dashboard() {
   const toggleAutoRotate = useCallback(() => setAutoRotate((v) => !v), []);
 
   // Persisted UI preferences
-  const readPref = (k: string, d: string) => {
-    try {
-      return localStorage.getItem(k) ?? d;
-    } catch {
-      return d;
-    }
-  };
-  const savePref = (k: string, v: string) => {
-    try {
-      localStorage.setItem(k, v);
-    } catch {
-      /* storage unavailable */
-    }
-  };
-  const [quality, setQuality] = useState<"high" | "low">(() => (readPref("git-neural:quality", "high") === "low" ? "low" : "high"));
-  const [live, setLive] = useState(() => readPref("git-neural:live", "1") === "1");
-  const [leftOpen, setLeftOpen] = useState(() => readPref("git-neural:left-open", "1") === "1");
-  const [rightOpen, setRightOpen] = useState(() => readPref("git-neural:right-open", "1") === "1");
-  const toggleLeft = useCallback(() => setLeftOpen((o) => { savePref("git-neural:left-open", o ? "0" : "1"); return !o; }), []);
-  const toggleRight = useCallback(() => setRightOpen((o) => { savePref("git-neural:right-open", o ? "0" : "1"); return !o; }), []);
+  const [qualityPref, setQualityPref] = usePref<"high" | "low">("git-neural:v2:quality", "high");
+  const [autoLow, setAutoLow] = useState(false); // session-only fallback from the FPS guard
+  const quality = autoLow ? "low" : qualityPref;
+  const [live, setLive] = usePref("git-neural:v2:live", true);
+  const [crt, setCrt] = usePref("git-neural:v2:crt", true);
+  const [filters, setFilters] = usePref<RepoFilters>("git-neural:v2:filters", DEFAULT_FILTERS);
+  const narrow = useMemo(() => isNarrowViewport(), []);
+  const [leftOpen, setLeftOpen] = usePref("git-neural:v2:left-open", !narrow);
+  const [rightOpen, setRightOpen] = usePref("git-neural:v2:right-open", !narrow);
+  // On phones only one panel fits at a time
+  const toggleLeft = useCallback(() => {
+    setLeftOpen((o) => !o);
+    if (isNarrowViewport()) setRightOpen(false);
+  }, [setLeftOpen, setRightOpen]);
+  const toggleRight = useCallback(() => {
+    setRightOpen((o) => !o);
+    if (isNarrowViewport()) setLeftOpen(false);
+  }, [setLeftOpen, setRightOpen]);
+  const [demo, setDemo] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const pushToast = useCallback((t: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
@@ -53,20 +54,17 @@ export default function Dashboard() {
     window.setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), 6000);
   }, []);
   const toggleQuality = useCallback(() => {
-    setQuality((q) => {
-      const next = q === "high" ? "low" : "high";
-      savePref("git-neural:quality", next);
-      return next;
-    });
-  }, []);
+    setQualityPref(quality === "high" ? "low" : "high");
+    setAutoLow(false);
+  }, [quality, setQualityPref]);
   // Auto fallback when the scene can't hold ~30fps (session only; the manual toggle is what persists)
   const handleLowFps = useCallback(() => {
-    setQuality("low");
+    setAutoLow(true);
     pushToast({ title: "Performance mode on", sub: "Low frame rate detected. Toggle HQ in the top bar to undo.", color: "#F59E0B" });
   }, [pushToast]);
 
   // Everything is loaded straight from GitHub in the browser
-  const { data, isLoading, isFetching, error, progress, refresh } = useBrainData(token);
+  const { data, isLoading, isFetching, error, progress, refresh } = useBrainData(token, filters, demo);
   const branches = data?.branches ?? NO_BRANCHES;
 
   const pollMs = Number(new URLSearchParams(window.location.search).get("pollMs")) || 60_000;
@@ -75,6 +73,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (error instanceof GithubError && error.status === 401) {
       tokenStore.clear();
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to an external (network) failure
       setToken(null);
     }
   }, [error]);
@@ -130,18 +129,16 @@ export default function Dashboard() {
     setSelectedBranchId((prev) => (prev === id ? null : id));
   }, []);
 
-  const handleBranchHover = useCallback((_id: number | null) => {
-    // Can be used for tooltip or additional highlighting
-  }, []);
-
   const handleConnected = useCallback((t: string) => {
     setToken(t);
+    setDemo(false);
     setIsSettingsOpen(false);
   }, []);
 
   const handleDisconnect = useCallback(() => {
     tokenStore.clear();
     setToken(null);
+    setDemo(false);
     setSelectedBranchId(null);
   }, []);
 
@@ -156,14 +153,14 @@ export default function Dashboard() {
         authorEmail: c.authorEmail,
         authorAvatar: c.authorAvatar,
         committedAt: new Date(c.committedAt),
-        additions: 0,
-        deletions: 0,
+        additions: c.additions ?? null,
+        deletions: c.deletions ?? null,
       })) ?? [],
     [data, selectedBranchId],
   );
 
   const totalCommits = useMemo(() => branches.reduce((n, b) => n + b.commitCount, 0), [branches]);
-  const brainLoading = !!token && isLoading;
+  const brainLoading = (!!token || demo) && isLoading;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#030303]">
@@ -201,6 +198,15 @@ export default function Dashboard() {
             >
               {token ? "Retry" : "Connect GitHub"}
             </button>
+            {!token && (
+              <button
+                onClick={() => setDemo(true)}
+                className="flex items-center gap-2 rounded-lg border border-white/10 px-5 py-2 text-sm text-[#9CA3AF] transition-all hover:border-[#EC4899]/40 hover:text-[#EC4899]"
+              >
+                <Sparkles className="h-4 w-4" />
+                Try the demo
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -211,7 +217,6 @@ export default function Dashboard() {
           quality={quality}
           onLowFps={handleLowFps}
           selectedBranch={selectedBranchId}
-          onBranchHover={handleBranchHover}
           onBranchSelect={handleSelectBranch}
         />
       )}
@@ -222,6 +227,7 @@ export default function Dashboard() {
         <div className="pointer-events-auto">
           <TopBar
             user={data?.user ?? null}
+            demo={demo && !token}
             onSettingsClick={() => setIsSettingsOpen(true)}
             onDisconnect={handleDisconnect}
           />
@@ -236,6 +242,8 @@ export default function Dashboard() {
             <button
               onClick={toggleLeft}
               title={leftOpen ? "Collapse sidebar" : "Expand sidebar"}
+              aria-expanded={leftOpen}
+              aria-label={leftOpen ? "Collapse sidebar" : "Expand sidebar"}
               className="glass-panel absolute -right-7 top-1/2 z-10 flex h-14 w-6 -translate-y-1/2 items-center justify-center text-[#9CA3AF] transition-colors hover:text-[#00F0FF]"
             >
               {leftOpen ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -263,12 +271,14 @@ export default function Dashboard() {
             <button
               onClick={toggleRight}
               title={rightOpen ? "Collapse panel" : "Expand panel"}
+              aria-expanded={rightOpen}
+              aria-label={rightOpen ? "Collapse panel" : "Expand panel"}
               className="glass-panel absolute -left-7 top-1/2 z-10 flex h-14 w-6 -translate-y-1/2 items-center justify-center text-[#9CA3AF] transition-colors hover:text-[#00F0FF]"
             >
               {rightOpen ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
             </button>
             <div className="min-h-0 flex-1">
-              <CommitStream branch={selectedBranch} commits={commits} isLoading={false} />
+              <CommitStream key={selectedBranchId ?? "none"} branch={selectedBranch} commits={commits} isLoading={false} token={token} />
             </div>
             <RightInstruments branches={shown} selected={selectedBranchId} />
           </div>
@@ -276,7 +286,7 @@ export default function Dashboard() {
 
         {/* Language legend */}
         {branches.length > 0 && (
-          <div className="absolute left-1/2 bottom-16 -translate-x-1/2 pointer-events-auto">
+          <div className="absolute left-1/2 bottom-16 hidden -translate-x-1/2 pointer-events-auto md:block">
             <LanguageLegend branches={shown} />
           </div>
         )}
@@ -297,7 +307,7 @@ export default function Dashboard() {
         {/* Bottom Bar */}
         {branches.length > 0 && (
           <div className="absolute left-4 right-4 bottom-4 pointer-events-auto">
-            <BottomBar totalRepos={branches.length} totalCommits={totalCommits} />
+            <BottomBar totalRepos={branches.length} totalCommits={totalCommits} demo={demo && !token} />
           </div>
         )}
       </div>
@@ -308,7 +318,7 @@ export default function Dashboard() {
           <SettingsPanel
             isOpen={isSettingsOpen}
             onClose={() => setIsSettingsOpen(false)}
-            user={data?.user ?? null}
+            user={demo && !token ? null : (data?.user ?? null)}
             repoCount={branches.length}
             commitCount={totalCommits}
             isRefreshing={isFetching}
@@ -316,10 +326,11 @@ export default function Dashboard() {
             onDisconnect={handleDisconnect}
             onRefresh={refresh}
             live={live}
-            onLiveChange={(v) => {
-              setLive(v);
-              savePref("git-neural:live", v ? "1" : "0");
-            }}
+            onLiveChange={setLive}
+            filters={filters}
+            onFiltersChange={setFilters}
+            crt={crt}
+            onCrtChange={setCrt}
           />
         </div>
       )}
@@ -331,7 +342,7 @@ export default function Dashboard() {
       <LiveToasts toasts={toasts} />
 
       {/* CRT Scanline Overlay */}
-      <div className="crt-overlay" />
+      {crt && <div className="crt-overlay" />}
     </div>
   );
 }

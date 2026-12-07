@@ -29,7 +29,7 @@ export function Sidebar({
   );
 
   return (
-    <div className="glass-panel flex h-full flex-col w-[320px] overflow-hidden">
+    <div className="glass-panel flex h-full flex-col w-[min(320px,calc(100vw-2rem))] overflow-hidden">
       {/* Header */}
       <div className="border-b border-white/5 p-4">
         <div className="flex items-center gap-2 mb-3">
@@ -65,6 +65,7 @@ export function Sidebar({
           <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#9CA3AF]" />
           <input
             type="text"
+            aria-label="Search repositories"
             placeholder="Search repositories..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -85,11 +86,7 @@ export function Sidebar({
             {filteredBranches.map((branch) => (
               <div
                 key={branch.id}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === "Enter" && onSelectBranch(branch.id)}
-                onClick={() => onSelectBranch(branch.id)}
-                className={`w-full cursor-pointer flex items-start gap-3 rounded-lg p-3 text-left transition-all ${
+                className={`flex items-start gap-1 rounded-lg transition-all ${
                   hiddenIds.has(branch.id) ? "opacity-40" : ""
                 } ${
                   selectedBranch === branch.id
@@ -97,64 +94,54 @@ export function Sidebar({
                     : "bg-transparent border border-transparent hover:bg-white/5 hover:border-white/5"
                 }`}
               >
-                {/* Color indicator */}
-                <div
-                  className="mt-0.5 h-3 w-3 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: branch.color,
-                    boxShadow: `0 0 8px ${branch.color}40`,
-                  }}
-                />
-
-                {/* Info */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-medium text-[#F4F4F5] truncate">
-                      {branch.name}
-                    </span>
-                    {branch.language && (
-                      <span className="text-[10px] text-[#9CA3AF] bg-white/5 px-1.5 py-0.5 rounded shrink-0">
-                        {branch.language}
-                      </span>
-                    )}
-                  </div>
-
-                  {branch.description && (
-                    <p className="text-[11px] text-[#9CA3AF] mt-0.5 line-clamp-1">
-                      {branch.description}
-                    </p>
-                  )}
-
-                  <div className="flex items-center gap-3 mt-1.5">
-                    <span className="flex items-center gap-1 text-[10px] text-[#9CA3AF]">
-                      <Star className="h-3 w-3" />
-                      {branch.stars}
-                    </span>
-                    <span className="flex items-center gap-1 text-[10px] text-[#9CA3AF]">
-                      <GitBranch className="h-3 w-3" />
-                      {branch.commitCount} commits
-                    </span>
-                  </div>
-                </div>
-
                 <button
+                  type="button"
+                  aria-pressed={selectedBranch === branch.id}
+                  onClick={() => onSelectBranch(branch.id)}
+                  className="flex min-w-0 flex-1 items-start gap-3 rounded-lg p-3 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00F0FF]/60"
+                >
+                  <div
+                    className="mt-0.5 h-3 w-3 rounded-full shrink-0"
+                    style={{ backgroundColor: branch.color, boxShadow: `0 0 8px ${branch.color}40` }}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-[#F4F4F5] truncate">{branch.name}</span>
+                      {branch.language && (
+                        <span className="text-[10px] text-[#9CA3AF] bg-white/5 px-1.5 py-0.5 rounded shrink-0">
+                          {branch.language}
+                        </span>
+                      )}
+                    </div>
+                    {branch.description && (
+                      <p className="text-[11px] text-[#9CA3AF] mt-0.5 line-clamp-1">{branch.description}</p>
+                    )}
+                    <div className="flex items-center gap-3 mt-1.5">
+                      <span className="flex items-center gap-1 text-[10px] text-[#9CA3AF]">
+                        <Star className="h-3 w-3" />
+                        {branch.stars}
+                      </span>
+                      <span className="flex items-center gap-1 text-[10px] text-[#9CA3AF]">
+                        <GitBranch className="h-3 w-3" />
+                        {branch.commitCount} commits
+                      </span>
+                    </div>
+                  </div>
+                  <ChevronRight
+                    className={`h-4 w-4 shrink-0 mt-1 transition-all ${
+                      selectedBranch === branch.id ? "text-[#00F0FF]" : "text-[#9CA3AF]/30"
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
                   title={hiddenIds.has(branch.id) ? "Show in brain" : "Hide from brain"}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleVisible(branch.id);
-                  }}
-                  className="mt-0.5 shrink-0 rounded p-1 text-[#9CA3AF] transition-all hover:bg-white/10 hover:text-[#00F0FF]"
+                  aria-label={`${hiddenIds.has(branch.id) ? "Show" : "Hide"} ${branch.name} in brain`}
+                  onClick={() => onToggleVisible(branch.id)}
+                  className="mr-2 mt-3 shrink-0 rounded p-1 text-[#9CA3AF] transition-all hover:bg-white/10 hover:text-[#00F0FF] focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00F0FF]/60"
                 >
                   {hiddenIds.has(branch.id) ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
-
-                <ChevronRight
-                  className={`h-4 w-4 shrink-0 mt-1 transition-all ${
-                    selectedBranch === branch.id
-                      ? "text-[#00F0FF]"
-                      : "text-[#9CA3AF]/30"
-                  }`}
-                />
               </div>
             ))}
           </div>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { X, Key, RefreshCw, Github, CheckCircle, AlertCircle, Trash2, ShieldAlert, Radio } from "lucide-react";
-import { getUser, tokenStore, type GhUser } from "@/lib/github";
+import { getUser, tokenStore, type GhUser, type RepoFilters, type RangeKey } from "@/lib/github";
+import { useRateLimit } from "@/hooks/useRateLimit";
 
 export function SettingsPanel({
   isOpen,
@@ -14,7 +15,15 @@ export function SettingsPanel({
   onRefresh,
   live,
   onLiveChange,
+  filters,
+  onFiltersChange,
+  crt,
+  onCrtChange,
 }: {
+  filters: RepoFilters;
+  onFiltersChange: (f: RepoFilters) => void;
+  crt: boolean;
+  onCrtChange: (v: boolean) => void;
   live: boolean;
   onLiveChange: (v: boolean) => void;
   isOpen: boolean;
@@ -27,6 +36,7 @@ export function SettingsPanel({
   onDisconnect: () => void;
   onRefresh: () => void;
 }) {
+  const rate = useRateLimit();
   const [pat, setPat] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -54,7 +64,7 @@ export function SettingsPanel({
   if (!isOpen) return null;
 
   return (
-    <div className="absolute inset-y-0 right-0 z-30 w-[420px] flex flex-col">
+    <div className="absolute inset-y-0 right-0 z-30 w-[min(420px,100vw)] flex flex-col">
       <div className="glass-panel flex h-full flex-col overflow-hidden border-r-0 rounded-r-none">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/5 p-4">
@@ -64,6 +74,7 @@ export function SettingsPanel({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close settings"
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#9CA3AF] hover:text-[#F4F4F5] hover:bg-white/5 transition-all"
           >
             <X className="h-4 w-4" />
@@ -151,6 +162,52 @@ export function SettingsPanel({
                 </p>
               </div>
             </label>
+          )}
+
+          {user && (
+            <div className="space-y-3 rounded-lg border border-white/5 bg-white/5 p-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#9CA3AF]">Repositories</h3>
+              <label className="block text-[10px] text-[#9CA3AF]">
+                Commit history range
+                <select
+                  value={filters.range}
+                  onChange={(e) => onFiltersChange({ ...filters, range: e.target.value as RangeKey })}
+                  className="mt-1 w-full rounded-lg border border-white/10 bg-[#0b0b0d] px-2 py-1.5 text-xs text-[#F4F4F5] focus:border-[#00F0FF]/30 focus:outline-none"
+                >
+                  <option value="all">All time</option>
+                  <option value="365">Last 12 months</option>
+                  <option value="90">Last 90 days</option>
+                  <option value="30">Last 30 days</option>
+                </select>
+              </label>
+              {([
+                ["priv", "Include private repositories"],
+                ["forks", "Include forks"],
+                ["archived", "Include archived"],
+              ] as const).map(([k, label]) => (
+                <label key={k} className="flex cursor-pointer items-center gap-2 text-xs text-[#F4F4F5]">
+                  <input
+                    type="checkbox"
+                    checked={filters[k]}
+                    onChange={(e) => onFiltersChange({ ...filters, [k]: e.target.checked })}
+                    className="accent-[#00F0FF]"
+                  />
+                  {label}
+                </label>
+              ))}
+              <p className="text-[10px] leading-relaxed text-[#9CA3AF]">Changes reload from GitHub (cached repos are reused).</p>
+            </div>
+          )}
+
+          <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-white/5 bg-white/5 p-3">
+            <input type="checkbox" checked={crt} onChange={(e) => onCrtChange(e.target.checked)} className="accent-[#00F0FF]" />
+            <span className="text-xs font-medium text-[#F4F4F5]">Scanline overlay (CRT effect)</span>
+          </label>
+
+          {rate && (
+            <p className="text-[10px] text-[#9CA3AF]">
+              GitHub API quota: {rate.remaining}/{rate.limit} remaining, resets {new Date(rate.reset).toLocaleTimeString()}
+            </p>
           )}
 
           {error && (
