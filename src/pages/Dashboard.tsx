@@ -1,3 +1,4 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { BrainScene, type BranchData, type ViewApi } from "@/components/brain/BrainScene";
 import { TopBar } from "@/components/dashboard/TopBar";
@@ -41,6 +42,10 @@ export default function Dashboard() {
   };
   const [quality, setQuality] = useState<"high" | "low">(() => (readPref("git-neural:quality", "high") === "low" ? "low" : "high"));
   const [live, setLive] = useState(() => readPref("git-neural:live", "1") === "1");
+  const [leftOpen, setLeftOpen] = useState(() => readPref("git-neural:left-open", "1") === "1");
+  const [rightOpen, setRightOpen] = useState(() => readPref("git-neural:right-open", "1") === "1");
+  const toggleLeft = useCallback(() => setLeftOpen((o) => { savePref("git-neural:left-open", o ? "0" : "1"); return !o; }), []);
+  const toggleRight = useCallback(() => setRightOpen((o) => { savePref("git-neural:right-open", o ? "0" : "1"); return !o; }), []);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const pushToast = useCallback((t: Omit<Toast, "id">) => {
     const id = Date.now() + Math.random();
@@ -224,7 +229,17 @@ export default function Dashboard() {
 
         {/* Left Sidebar */}
         {branches.length > 0 && (
-          <div className="absolute left-4 top-20 bottom-16 flex flex-col gap-3 pointer-events-auto">
+          <div
+            className="absolute left-4 top-20 bottom-16 flex flex-col gap-3 pointer-events-auto transition-transform duration-300 ease-out"
+            style={{ transform: leftOpen ? "none" : "translateX(calc(-100% - 1rem))" }}
+          >
+            <button
+              onClick={toggleLeft}
+              title={leftOpen ? "Collapse sidebar" : "Expand sidebar"}
+              className="glass-panel absolute -right-7 top-1/2 z-10 flex h-14 w-6 -translate-y-1/2 items-center justify-center text-[#9CA3AF] transition-colors hover:text-[#00F0FF]"
+            >
+              {leftOpen ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            </button>
             <div className="min-h-0 flex-1">
               <Sidebar
                 branches={branches}
@@ -241,7 +256,17 @@ export default function Dashboard() {
 
         {/* Right Commit Stream */}
         {branches.length > 0 && (
-          <div className="absolute right-4 top-20 bottom-16 flex flex-col gap-3 pointer-events-auto">
+          <div
+            className="absolute right-4 top-20 bottom-16 flex flex-col gap-3 pointer-events-auto transition-transform duration-300 ease-out"
+            style={{ transform: rightOpen ? "none" : "translateX(calc(100% + 1rem))" }}
+          >
+            <button
+              onClick={toggleRight}
+              title={rightOpen ? "Collapse panel" : "Expand panel"}
+              className="glass-panel absolute -left-7 top-1/2 z-10 flex h-14 w-6 -translate-y-1/2 items-center justify-center text-[#9CA3AF] transition-colors hover:text-[#00F0FF]"
+            >
+              {rightOpen ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
+            </button>
             <div className="min-h-0 flex-1">
               <CommitStream branch={selectedBranch} commits={commits} isLoading={false} />
             </div>
